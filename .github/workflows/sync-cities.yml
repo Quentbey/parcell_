@@ -36,6 +36,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install dependencies
+        run: pip install openpyxl
+
       - name: Run ETL script
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

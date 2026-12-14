@@ -371,3 +371,76 @@ footer{margin-top:60px;padding:22px;border-top:1px solid var(--border);text-alig
 @media (max-width:768px){
   #tab-simulateur input.field,#tab-simulateur select.field,#simVille{font-size:16px;}
 }
+
+/* ── Onglet Analyse des villes ── */
+.an-controls{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:14px;align-items:end;padding:18px 20px;margin-bottom:14px;}
+.an-controls .sg,.an-rank-filters .sg{display:flex;flex-direction:column;gap:6px;}
+.an-search{position:relative;}
+.an-type{margin:0;}
+.an-dropdown{position:absolute;top:calc(100% + 4px);left:0;right:0;max-height:300px;overflow-y:auto;background:var(--card2);border:1px solid var(--border2);border-radius:var(--radius-sm);z-index:30;box-shadow:0 8px 24px rgba(0,0,0,0.4);}
+.an-dd-row{display:flex;justify-content:space-between;gap:10px;padding:9px 13px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--border);}
+.an-dd-row:hover{background:var(--bg3);}
+.an-dd-row small{color:var(--text3);font-size:11px;}
+.an-dd-row.on{opacity:.55;}
+.an-dd-empty{padding:10px 13px;color:var(--text3);font-size:13px;}
+.an-chips{align-items:center;min-height:8px;}
+.an-note{font-size:12px;color:var(--text3);line-height:1.5;}
+.an-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px;}
+.an-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;display:flex;flex-direction:column;gap:14px;}
+.an-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
+.an-card-title{font-family:'Outfit',sans-serif;font-weight:700;font-size:17px;}
+.an-card-sub{font-size:11px;color:var(--text3);margin-top:2px;}
+.an-card-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.an-k{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.05em;font-weight:600;margin-bottom:2px;}
+.an-v{font-family:'Outfit',sans-serif;font-weight:700;font-size:18px;}
+.an-x{background:none;border:none;color:var(--text3);font-size:18px;cursor:pointer;line-height:1;padding:2px 4px;}
+.an-x:hover{color:var(--red);}
+.an-sim{margin-top:auto;padding:9px 12px;background:var(--gold-glow);border:1px solid rgba(201,168,76,0.35);border-radius:8px;color:var(--gold);font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;cursor:pointer;}
+.an-sim:hover{background:rgba(201,168,76,0.2);}
+.an-empty{padding:18px;color:var(--text3);font-size:13px;border:1px dashed var(--border2);border-radius:var(--radius);text-align:center;}
+#anTable th[data-dir]:not([data-dir=""])::after{content:' ' attr(data-dir);font-size:9px;}
+#anTable td.an-best{color:var(--green);font-weight:600;}
+.an-pill{display:inline-block;padding:2px 8px;border-radius:8px;font-size:12px;font-weight:600;}
+.an-link{background:none;border:1px solid rgba(201,168,76,0.35);color:var(--gold);border-radius:6px;padding:3px 9px;font-size:11px;font-family:'DM Sans',sans-serif;cursor:pointer;}
+.an-link:hover{background:var(--gold-glow);}
+.an-link-mute{border-color:var(--border2);color:var(--text3);}
+.an-link-mute:hover{color:var(--red);border-color:rgba(248,113,113,0.4);background:rgba(248,113,113,0.08);}
+.an-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;}
+.an-grid>.section{min-width:0;}
+.an-rank-filters{display:flex;gap:12px;margin-bottom:8px;flex-wrap:wrap;}
+.an-rank-filters .sg{flex:1 1 140px;min-width:0;}
+.an-rank-filters select{width:100%;}
+.an-controls select{width:100%;min-width:0;}
+.an-ranking{padding:10px 14px;margin-top:8px;max-height:520px;overflow-y:auto;}
+.an-rank-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);}
+.an-rank-row:last-child{border-bottom:none;}
+.an-rank-i{width:20px;text-align:right;font-size:11px;color:var(--text3);}
+.an-rank-name{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.an-rank-name small{color:var(--text3);font-size:11px;margin-left:4px;}
+.an-rank-bar{width:70px;height:6px;background:var(--bg3);border-radius:4px;overflow:hidden;flex-shrink:0;}
+.an-rank-bar span{display:block;height:100%;border-radius:4px;}
+.an-rank-v{width:48px;text-align:right;font-size:12px;font-weight:700;}
+#anMap{height:560px;z-index:1;}
+.an-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--text2);}
+.an-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;}
+.an-sources{margin-top:8px;}
+/* Évolution de la population */
+.an-pop{padding:18px 20px;}
+.an-pop-bar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;}
+.an-seg{display:flex;flex-wrap:wrap;gap:6px;}
+.an-seg-btn{padding:6px 12px;background:var(--bg2);border:1px solid var(--border2);border-radius:20px;color:var(--text2);font-family:'DM Sans',sans-serif;font-size:12px;cursor:pointer;transition:all .15s;}
+.an-seg-btn:hover{color:var(--text);}
+.an-seg-btn.active{background:var(--teal-dim);border-color:rgba(45,212,191,0.45);color:var(--teal);font-weight:600;}
+.an-pop-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px;}
+.an-stat{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 14px;}
+.an-pop-chart{position:relative;height:320px;margin-bottom:8px;}
+.an-trend{font-size:12px;color:var(--text2);}
+.an-trend span{color:var(--text3);}
+@media (max-width:900px){
+  .an-pop-chart{height:260px;}
+  .an-controls{grid-template-columns:1fr 1fr;}
+  .an-search,.an-controls .sg:last-child{grid-column:1/-1;}
+  .an-grid{grid-template-columns:minmax(0,1fr);}
+  .an-rank-bar{display:none;}
+  #anMap{height:400px;}
+}

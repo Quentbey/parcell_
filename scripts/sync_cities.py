@@ -238,6 +238,89 @@ def fetch_zones_tendues() -> set:
     return zt
 
 
+# ─── Étape 3 bis : Historique de population (INSEE) ─────────────────────────
+
+POP_HIST_MIN_YEAR = 1936  # ~90 ans d'historique : assez pour les courbes, payload raisonnable
+POP_HIST_URL = "https://www.insee.fr/fr/statistiques/fichier/3698339/base-pop-historiques-1876-{year}.xlsx"
+# Copie sur data.gouv.fr (jeu « Populations municipales de 1968 à … »), si insee.fr refuse le téléchargement
+POP_HIST_FALLBACK = "https://www.data.gouv.fr/api/1/datasets/r/27361ae9-dcab-4312-97a1-48dab5f39218"
+
+
+def fetch_pop_historique() -> Dict[str, Dict[str, int]]:
+    """
+    Historique des populations communales de l'INSEE (fichier xlsx « base-pop-historiques »).
+    Colonnes : CODGEO, …, PMUN2023 … PMUN2006 (populations légales annuelles),
+    PSDC1999 … PSDC1962 (recensements), PTOT1954 … PTOT1876.
+    Retourne {code_insee: {"1968": 123, …, "2023": 456}} pour les années >= POP_HIST_MIN_YEAR.
+    """
+    print("→ Fetch historique de population INSEE…")
+    try:
+        from openpyxl import load_workbook  # dépendance installée par le workflow
+    except ImportError:
+        print("  ⚠️  openpyxl absent : historique ignoré (pip install openpyxl)")
+        return {}
+
+    raw = None
+    # Le nom du fichier change chaque année (…-1876-2023.xlsx, …-1876-2024.xlsx) : on prend le plus récent
+    urls = [POP_HIST_URL.format(year=y) for y in range(date.today().year, 2019, -1)]
+    urls.append(POP_HIST_FALLBACK)
+    for url in urls:
+        try:
+            raw = http_get(url)
+            if raw[:2] == b"PK":
+                print(f"  ✓ {url}")
+                break
+            raw = None
+        except Exception:
+            raw = None
+    if not raw:
+        print("  ⚠️  Fichier historique INSEE introuvable")
+        return {}
+
+    wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    ws = wb.worksheets[0]  # 1re feuille = communes (les arrondissements sont sur une autre feuille)
+    rows = ws.iter_rows(values_only=True)
+    header = None
+    for row in rows:  # l'en-tête n'est pas sur la 1re ligne (lignes de titre INSEE)
+        if row and any(c is not None and str(c).strip().upper() == "CODGEO" for c in row):
+            header = [str(c).strip().upper() if c is not None else "" for c in row]
+            break
+    if not header:
+        print("  ⚠️  En-tête CODGEO introuvable")
+        return {}
+
+    i_code = header.index("CODGEO")
+    year_cols = []
+    for i, h in enumerate(header):
+        for prefix in ("PMUN", "PSDC", "PTOT"):
+            if h.startswith(prefix) and h[len(prefix):].isdigit():
+                y = int(h[len(prefix):])
+                if y >= POP_HIST_MIN_YEAR:
+                    year_cols.append((i, str(y)))
+
+    hist: Dict[str, Dict[str, int]] = {}
+    for row in rows:
+        code = row[i_code] if i_code < len(row) else None
+        if not code:
+            continue
+        serie = {}
+        for i, y in year_cols:
+            v = row[i] if i < len(row) else None
+            if isinstance(v, (int, float)) and v > 0:
+                serie[y] = int(round(v))
+        if serie:
+            hist[str(code).zfill(5)] = dict(sorted(serie.items()))
+    # Paris n'apparaît que par arrondissements (75101…75120) dans le fichier INSEE : on les additionne
+    if "75056" not in hist:
+        ardts = [hist[f"751{i:02d}"] for i in range(1, 21) if f"751{i:02d}" in hist]
+        if ardts:
+            common = set.intersection(*(set(a) for a in ardts))
+            hist["75056"] = {y: sum(a[y] for a in ardts) for y in sorted(common)}
+    years = sorted({y for _, y in year_cols})
+    print(f"  ✅ {len(hist)} communes, années {years[0] if years else '?'} → {years[-1] if years else '?'}")
+    return hist
+
+
 # ─── Étape 4 : Prix m² depuis DVF (par département, puis médiane par commune) ─
 
 def fetch_dvf_prices(departments: List[str]) -> Dict[str, dict]:
@@ -360,6 +443,7 @@ def build_city_records(
     loyers: Dict[str, dict],
     prices: Dict[str, dict],
     zt: set,
+    pop_hist: Optional[Dict[str, Dict[str, int]]] = None,
 ) -> List[dict]:
     """Assemble les rows finales prêtes à upsert."""
     today = date.today().isoformat()
@@ -401,6 +485,11 @@ def build_city_records(
             "derniere_maj": today,
             "actif": True,
         }
+
+        # Historique : la clé n'est envoyée que si le fichier INSEE a été lu,
+        # pour ne pas effacer l'historique en base si le téléchargement échoue.
+        if pop_hist:
+            rec["pop_historique"] = pop_hist.get(insee)
 
         records.append(rec)
 
@@ -517,6 +606,9 @@ def main():
     # 3. Zones tendues
     zt = fetch_zones_tendues()
 
+    # 3 bis. Historique de population (INSEE)
+    pop_hist = fetch_pop_historique()
+
     # 4. DVF par département — on ne fetch que les départements représentés dans le top
     departments = sorted({c.get("codeDepartement", "") for c in communes if c.get("codeDepartement")})
     if args.sample_dept:
@@ -525,13 +617,15 @@ def main():
     prices = fetch_dvf_prices(departments)
 
     # 5. Fusion
-    records = build_city_records(communes, loyers, prices, zt)
+    records = build_city_records(communes, loyers, prices, zt, pop_hist)
     with_price = sum(1 for r in records if r.get("prix_m2_apt"))
     with_loyer = sum(1 for r in records if r.get("loyer_m2_apt"))
     print(f"\n╔══ Bilan enrichissement ══╗")
     print(f"  Communes traitées      : {len(records)}")
     print(f"  Avec prix m² apt (DVF) : {with_price} ({100*with_price/len(records):.0f}%)")
     print(f"  Avec loyer m² apt      : {with_loyer} ({100*with_loyer/len(records):.0f}%)")
+    with_hist = sum(1 for r in records if r.get("pop_historique"))
+    print(f"  Avec historique pop.   : {with_hist} ({100*with_hist/len(records):.0f}%)")
 
     # 6. Upsert
     upsert_supabase(records, dry_run=args.dry_run)

@@ -8,9 +8,7 @@ let VILLES = [];
 let VILLES_PAR_REGION = {};
 let VILLES_PAR_DEPT = {};
 let _citiesLoaded = false;
-let selectedCities = [];   // villes sélectionnées dans l'onglet Analyse
-let _sortCol = null;
-let _sortAsc = true;
+let VILLES_MAJ = null;     // date de dernière mise à jour des données (ETL)
 
 // ── Constantes & état global (anciennement dans data.js, désormais retiré) ──
 const COLORS = ['#c9a84c','#2dd4bf','#818cf8','#f472b6','#34d399','#fb923c','#60a5fa','#a78bfa','#4ade80','#fbbf24','#e879f9','#38bdf8'];
@@ -67,6 +65,7 @@ let pgCache = {};   // cache des contours géographiques (geo.api.gouv.fr)
 async function loadCitiesFromSupabase() {
   if (_citiesLoaded) return VILLES;
   try {
+    // Colonnes explicites : pop_historique (lourd) est chargé à la demande par analyse.js
     // Utilise fetch() directement pour éviter les blocages du SDK avec les clés sb_publishable_*
     const SUPA_URL = supabaseClient.supabaseUrl;
     const SUPA_KEY = supabaseClient.supabaseKey;
@@ -76,7 +75,7 @@ async function loadCitiesFromSupabase() {
     const data = [];
     for (let from = 0; ; from += PAGE) {
       const resp = await fetch(
-        `${SUPA_URL}/rest/v1/cities?select=*&actif=eq.true&order=nom.asc,code_insee.asc`,
+        `${SUPA_URL}/rest/v1/cities?select=nom,code_insee,dept_code,departement,region,lat,lon,pop_2022,pop_2015,pop_2011,pop_1999,pop_1990,pop_1982,pop_1970,prix_m2_apt,prix_m2_msn,loyer_m2_apt,loyer_m2_msn,salaire_median,age_median,attractivite,tension_loc,source_prix,source_loyer,derniere_maj&actif=eq.true&order=nom.asc,code_insee.asc`,
         { headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}`, 'Range-Unit': 'items', 'Range': `${from}-${from + PAGE - 1}` } }
       );
       if (!resp.ok) throw new Error(`Supabase HTTP ${resp.status}`);
@@ -127,6 +126,8 @@ async function loadCitiesFromSupabase() {
       hasQuartiers: c.nom === 'Lyon',
     }));
 
+    VILLES_MAJ = (data || []).reduce((m, c) => (c.derniere_maj && c.derniere_maj > (m || '') ? c.derniere_maj : m), null);
+
     // Indexation par région et département
     VILLES_PAR_REGION = {};
     VILLES_PAR_DEPT = {};
@@ -143,260 +144,8 @@ async function loadCitiesFromSupabase() {
 
   } catch (err) {
     console.error('❌ Erreur chargement villes depuis Supabase:', err);
-    // Affiche un message dans l'UI si disponible
-    const tableEmpty = document.getElementById('tableEmpty');
-    if (tableEmpty) {
-      tableEmpty.textContent = 'Impossible de charger les villes. Vérifiez votre connexion.';
-    }
     return [];
   }
-}
-
-// ── Selects Région / Département (onglet Analyse) ─────────────
-function populateRegionDeptSelects() {
-  const regionSel = document.getElementById('regionSel');
-  const deptSel   = document.getElementById('deptSel');
-  if (!regionSel || !deptSel) return;
-
-  const regions = [...new Set(VILLES.map(v => v.Région))].sort();
-  regionSel.innerHTML = '<option value="">Toutes les régions</option>';
-  regions.forEach(r => {
-    const opt = document.createElement('option');
-    opt.value = r;
-    opt.textContent = r;
-    regionSel.appendChild(opt);
-  });
-
-  _populateDeptSelectFrom(VILLES);
-}
-
-function _populateDeptSelectFrom(villes) {
-  const deptSel = document.getElementById('deptSel');
-  if (!deptSel) return;
-  const depts = [...new Map(villes.map(v => [v.Dept, v.Département])).entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]));
-  deptSel.innerHTML = '<option value="">Tous les départements</option>';
-  depts.forEach(([code, nom]) => {
-    const opt = document.createElement('option');
-    opt.value = code;
-    opt.textContent = `${code} · ${nom}`;
-    deptSel.appendChild(opt);
-  });
-}
-
-// ── Handlers filtres région/département ──────────────────────
-function onRegionChange() {
-  const region = document.getElementById('regionSel')?.value || '';
-  const filtered = region ? VILLES.filter(v => v.Région === region) : VILLES;
-  _populateDeptSelectFrom(filtered);
-  onDeptChange();
-}
-
-function onDeptChange() {
-  const region = document.getElementById('regionSel')?.value || '';
-  const dept   = document.getElementById('deptSel')?.value || '';
-  let villes = VILLES;
-  if (region) villes = villes.filter(v => v.Région === region);
-  if (dept)   villes = villes.filter(v => v.Dept === dept);
-  _updateCityDropdownSource(villes);
-}
-
-// ── Dropdown recherche ville (onglet Analyse) ─────────────────
-let _cityDropdownSource = [];
-
-function _updateCityDropdownSource(villes) {
-  _cityDropdownSource = villes;
-  const input = document.getElementById('citySearch');
-  if (input) onCityInput();
-}
-
-function onCityInput() {
-  const input = document.getElementById('citySearch');
-  if (!input) return;
-  const q = input.value.trim().toLowerCase();
-  const source = _cityDropdownSource.length ? _cityDropdownSource : VILLES;
-  const filtered = q
-    ? source.filter(v => v.Ville.toLowerCase().startsWith(q)).slice(0, 30)
-    : source.slice(0, 30);
-  renderCityDropdown(filtered);
-}
-
-function renderCityDropdown(villes) {
-  const dd = document.getElementById('cityDropdown');
-  if (!dd) return;
-  if (!villes.length) { dd.style.display = 'none'; return; }
-  dd.style.display = 'block';
-  dd.innerHTML = villes.map(v =>
-    `<div style="padding:8px 12px;cursor:pointer;font-size:13px;color:var(--text);border-bottom:1px solid var(--border2);"
-      onmousedown="addVille('${v.Ville.replace(/'/g,"\\'")}');document.getElementById('citySearch').value='';"
-      onmouseover="this.style.background='var(--bg3)'"
-      onmouseout="this.style.background=''"
-    >${v.Ville} <span style="color:var(--text3);font-size:11px;">${v.Dept}</span></div>`
-  ).join('');
-}
-
-function showCityDropdown() {
-  const source = _cityDropdownSource.length ? _cityDropdownSource : VILLES;
-  renderCityDropdown(source.slice(0, 30));
-}
-
-function hideCityDropdown() {
-  setTimeout(() => {
-    const dd = document.getElementById('cityDropdown');
-    if (dd) dd.style.display = 'none';
-  }, 200);
-}
-
-function addVille(nom) {
-  if (!VILLES.find(x => x.Ville === nom)) return;
-  if (selectedCities.includes(nom)) return; // déjà ajoutée
-  selectedCities.push(nom);
-  renderAll();
-}
-
-function removeVille(nom) {
-  selectedCities = selectedCities.filter(v => v !== nom);
-  renderAll();
-}
-
-// ── Render complet de la vue Analyse ─────────────────────────
-function renderAnalyseView() {
-  renderChips();
-  renderKPICards();
-  renderRanking();
-  renderTable();
-  if (typeof updateMapMarkers === 'function') updateMapMarkers(selectedCities);
-  if (typeof renderCharts === 'function') renderCharts(selectedCities);
-}
-
-// ── Chips villes sélectionnées ────────────────────────────────
-function renderChips() {
-  const section = document.getElementById('chipsSection');
-  const wrap    = document.getElementById('chipsWrap');
-  if (!section || !wrap) return;
-
-  if (!selectedCities.length) {
-    section.style.display = 'none';
-    return;
-  }
-  section.style.display = 'block';
-  wrap.innerHTML = selectedCities.map(v =>
-    `<div class="chip" onclick="removeVille('${v.Ville.replace(/'/g,"\\'")}')">
-      ${v.Ville} <span style="opacity:.6;margin-left:4px;">×</span>
-    </div>`
-  ).join('');
-}
-
-// ── KPI Cards ─────────────────────────────────────────────────
-function renderKPICards() {
-  const el = document.getElementById('kpiCards');
-  if (!el) return;
-  if (!selectedCities.length) {
-    el.innerHTML = '<div style="color:var(--text3);font-size:13px;padding:12px 0;">Sélectionnez des villes pour afficher les KPIs.</div>';
-    return;
-  }
-  const avgPrix = Math.round(selectedCities.reduce((s, v) => s + v.Prix_m2, 0) / selectedCities.length);
-  const avgLoyer = (selectedCities.reduce((s, v) => s + v.Loyer_m2_Apt, 0) / selectedCities.length).toFixed(2);
-  const avgTension = (selectedCities.reduce((s, v) => s + v.Tension, 0) / selectedCities.length).toFixed(1);
-  const avgAttr = (selectedCities.reduce((s, v) => s + v.Attractivite, 0) / selectedCities.length).toFixed(1);
-
-  el.innerHTML = [
-    { label: 'Prix m² moyen', value: `${fmt(avgPrix)} €`, sub: 'appartement', icon: '🏷️' },
-    { label: 'Loyer m² moyen', value: `${avgLoyer} €`, sub: 'charges comprises estimées', icon: '💶' },
-    { label: 'Tension locative', value: `${avgTension}/10`, sub: 'moyenne villes select.', icon: '🔥' },
-    { label: 'Attractivité', value: `${avgAttr}/10`, sub: 'score composite', icon: '⭐' },
-  ].map(k => `
-    <div class="kpi-card">
-      <div class="kpi-icon">${k.icon}</div>
-      <div class="kpi-value">${k.value}</div>
-      <div class="kpi-label">${k.label}</div>
-      <div class="kpi-sub">${k.sub}</div>
-    </div>
-  `).join('');
-}
-
-// ── Classement attractivité ───────────────────────────────────
-function renderRanking() {
-  const el = document.getElementById('attrRanking');
-  if (!el) return;
-  const source = selectedCities.length ? selectedCities : VILLES.slice(0, 15);
-  const sorted = [...source].sort((a, b) => b.Attractivite - a.Attractivite).slice(0, 12);
-  const max = sorted[0]?.Attractivite || 10;
-  el.innerHTML = sorted.map((v, i) => `
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-      <span style="width:18px;text-align:right;font-size:11px;color:var(--text3);">${i+1}</span>
-      <span style="flex:1;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${v.Ville}</span>
-      <div style="width:90px;background:var(--bg3);border-radius:4px;height:6px;flex-shrink:0;">
-        <div style="width:${(v.Attractivite/max*100).toFixed(0)}%;background:var(--teal);height:6px;border-radius:4px;"></div>
-      </div>
-      <span style="width:32px;text-align:right;font-size:12px;font-weight:600;color:var(--teal);">${v.Attractivite}</span>
-    </div>
-  `).join('');
-}
-
-// ── Tableau comparatif ────────────────────────────────────────
-function sortByCol(col) {
-  if (_sortCol === col) _sortAsc = !_sortAsc;
-  else { _sortCol = col; _sortAsc = true; }
-  renderTable();
-}
-
-function renderTable() {
-  const table  = document.getElementById('mainTable');
-  const empty  = document.getElementById('tableEmpty');
-  const tbody  = document.getElementById('tableBody');
-  if (!table || !tbody) return;
-
-  if (!selectedCities.length) {
-    table.style.display = 'none';
-    if (empty) empty.style.display = 'block';
-    return;
-  }
-  table.style.display = 'table';
-  if (empty) empty.style.display = 'none';
-
-  // Sort
-  let rows = [...selectedCities];
-  if (_sortCol) {
-    rows.sort((a, b) => {
-      const va = a[_sortCol] ?? a['2022'];
-      const vb = b[_sortCol] ?? b['2022'];
-      if (typeof va === 'string') return _sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
-      return _sortAsc ? va - vb : vb - va;
-    });
-  }
-
-  // Reset header arrows
-  document.querySelectorAll('#mainTable th').forEach(th => {
-    th.classList.remove('sorted-asc', 'sorted-desc');
-  });
-  if (_sortCol) {
-    const thEl = document.getElementById(`th-${_sortCol}`);
-    if (thEl) thEl.classList.add(_sortAsc ? 'sorted-asc' : 'sorted-desc');
-  }
-
-  tbody.innerHTML = rows.map(v => `
-    <tr onclick="removeVille('${v.Ville.replace(/'/g,"\\'")}');" style="cursor:pointer;">
-      <td style="font-weight:600;">${v.Ville}</td>
-      <td>${v.Dept}</td>
-      <td>${fmt(v['2022'])}</td>
-      <td>${fmt(v.Prix_m2)} €</td>
-      <td>${v.Loyer_m2_Apt ? v.Loyer_m2_Apt.toFixed(2) + ' €' : '—'}</td>
-      <td>
-        <span style="display:inline-block;padding:2px 8px;border-radius:8px;font-size:11px;font-weight:600;
-          background:${v.Tension >= 7 ? 'rgba(248,113,113,0.15)' : v.Tension >= 5 ? 'rgba(201,168,76,0.15)' : 'rgba(52,211,153,0.15)'};
-          color:${v.Tension >= 7 ? 'var(--red,#f87171)' : v.Tension >= 5 ? 'var(--gold)' : 'var(--teal)'}">
-          ${v.Tension}/10
-        </span>
-      </td>
-      <td>
-        <span style="display:inline-block;padding:2px 8px;border-radius:8px;font-size:11px;font-weight:600;
-          background:rgba(52,211,153,0.1);color:var(--teal)">
-          ${v.Attractivite}/10
-        </span>
-      </td>
-    </tr>
-  `).join('');
 }
 
 // ── Champ Ville du simulateur (avec recherche/autocomplete) ────
@@ -469,11 +218,4 @@ function hideSimVilleDropdown() {
     const dd = document.getElementById('simVilleDropdown');
     if (dd) dd.style.display = 'none';
   }, 180);
-}
-
-// ── renderAll : point d'entrée appelé par initApp ─────────────
-function renderAll() {
-  populateRegionDeptSelects();
-  _cityDropdownSource = [...VILLES];
-  renderAnalyseView();
 }
