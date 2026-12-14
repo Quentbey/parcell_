@@ -310,6 +310,12 @@ def fetch_pop_historique() -> Dict[str, Dict[str, int]]:
                 serie[y] = int(round(v))
         if serie:
             hist[str(code).zfill(5)] = dict(sorted(serie.items()))
+    # Paris n'apparaît que par arrondissements (75101…75120) dans le fichier INSEE : on les additionne
+    if "75056" not in hist:
+        ardts = [hist[f"751{i:02d}"] for i in range(1, 21) if f"751{i:02d}" in hist]
+        if ardts:
+            common = set.intersection(*(set(a) for a in ardts))
+            hist["75056"] = {y: sum(a[y] for a in ardts) for y in sorted(common)}
     years = sorted({y for _, y in year_cols})
     print(f"  ✅ {len(hist)} communes, années {years[0] if years else '?'} → {years[-1] if years else '?'}")
     return hist
