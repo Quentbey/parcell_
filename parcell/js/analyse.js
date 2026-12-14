@@ -20,7 +20,16 @@ const anState = {
   rankBudget: '',       // budget max pour la surface de référence
   map: null,
   mapLayer: null,
+  popCity: null,        // code INSEE affiché, ou 'all' (toutes, base 100)
+  popRange: 50,         // années affichées (0 = tout)
+  popHist: {},          // code INSEE -> {annee: pop} | null si absent
+  popChart: null,
+  popUnavailable: false,
 };
+const AN_POP_RANGES = [
+  { y: 1, label: '1 an' }, { y: 5, label: '5 ans' }, { y: 10, label: '10 ans' },
+  { y: 20, label: '20 ans' }, { y: 50, label: '50 ans' }, { y: 80, label: '80 ans' }, { y: 0, label: 'Tout' },
+];
 const AN_BUDGET_SURFACE = 45; // m², surface de référence du filtre budget
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -99,6 +108,21 @@ function renderAnalyseTab() {
         </tr></thead>
         <tbody id="anTbody"></tbody>
       </table>
+    </div>
+  </div>
+
+  <div class="section" id="anPopSection">
+    <div class="section-title">Évolution de la population</div>
+    <div class="card an-pop">
+      <div class="an-pop-bar">
+        <div class="an-seg" id="anPopCities"></div>
+        <div class="an-seg" id="anPopRanges">
+          ${AN_POP_RANGES.map(r => `<button class="an-seg-btn${r.y === anState.popRange ? ' active' : ''}" data-anrange="${r.y}">${r.label}</button>`).join('')}
+        </div>
+      </div>
+      <div id="anPopStats" class="an-pop-stats"></div>
+      <div class="an-pop-chart"><canvas id="anPopChart"></canvas></div>
+      <div id="anPopNote" class="an-note"></div>
     </div>
   </div>
 
@@ -185,6 +209,18 @@ function initAnalyse() {
     else { anState.sortCol = c; anState.sortAsc = c === 'Ville' || c === 'Dept'; }
     anRenderTable();
   }));
+
+  document.getElementById('anPopRanges').addEventListener('click', e => {
+    const b = e.target.closest('[data-anrange]'); if (!b) return;
+    anState.popRange = +b.dataset.anrange;
+    document.querySelectorAll('[data-anrange]').forEach(x => x.classList.toggle('active', x === b));
+    anRenderPop();
+  });
+  document.getElementById('anPopCities').addEventListener('click', e => {
+    const b = e.target.closest('[data-anpopcity]'); if (!b) return;
+    anState.popCity = b.dataset.anpopcity;
+    anRenderPop();
+  });
 
   // Délégation : boutons ajouter / retirer / simuler, partout dans l'onglet (y compris popups de la carte)
   document.getElementById('tab-analyse').addEventListener('mousedown', anOnAction);
@@ -299,6 +335,7 @@ function anRenderSelection() {
   anRenderRanking();
   anRenderMapSelection();
   anSyncUrl();
+  anLoadPopHist();
 }
 
 function anRenderChips() {
@@ -329,6 +366,7 @@ function anRenderCards() {
         <div><div class="an-k">Rdt brut</div><div class="an-v" style="color:${anRdtColor(r)}">${anFmt(r, 1)} %</div></div>
         <div><div class="an-k">${AN_BUDGET_SURFACE} m² coûte</div><div class="an-v">${anPrix(v) ? anFmt(Math.round(anPrix(v) * AN_BUDGET_SURFACE / 1000)) + ' k€' : '—'}</div></div>
       </div>
+      ${anTrendLine(c)}
       <button class="an-sim" data-ansim="${anEsc(c)}">Simuler dans cette ville →</button>
     </div>`;
   }).join('');
@@ -466,4 +504,158 @@ function anRenderMapSelection() {
 // Leaflet a besoin de connaître sa taille une fois l'onglet visible
 function anOnShow() {
   if (anState.map) setTimeout(() => anState.map.invalidateSize(), 150);
+}
+
+// ── Évolution de la population ────────────────────────────────
+// L'historique (pop_historique, ~30 points par ville) n'est pas chargé avec la liste des villes :
+// on le récupère à la demande pour les villes sélectionnées.
+async function anLoadPopHist() {
+  const missing = anState.selected.filter(c => !(c in anState.popHist));
+  if (!missing.length || anState.popUnavailable || typeof supabaseClient === 'undefined') { anRenderPop(); return; }
+  anRenderPop(true);
+  try {
+    const url = `${supabaseClient.supabaseUrl}/rest/v1/cities?select=code_insee,pop_historique&code_insee=in.(${missing.map(encodeURIComponent).join(',')})`;
+    const key = supabaseClient.supabaseKey;
+    const resp = await fetch(url, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const rows = await resp.json();
+    missing.forEach(c => { anState.popHist[c] = null; });
+    rows.forEach(r => { anState.popHist[r.code_insee] = anCleanHist(r.pop_historique); });
+  } catch (e) {
+    console.warn('pop_historique', e);
+    anState.popUnavailable = true;
+  }
+  anRenderCards();
+  anRenderPop();
+}
+
+function anCleanHist(h) {
+  if (!h || typeof h !== 'object') return null;
+  const pts = Object.entries(h).map(([y, p]) => ({ x: +y, y: +p })).filter(p => p.x > 0 && p.y > 0).sort((a, b) => a.x - b.x);
+  return pts.length >= 2 ? pts : null;
+}
+
+// Points dans la fenêtre choisie (au moins 2 : on garde le point précédent si besoin)
+function anWindow(pts, range) {
+  if (!pts) return null;
+  if (!range) return pts;
+  // Départ = point le plus proche de (dernière année − période) ; les recensements anciens sont espacés
+  const target = pts[pts.length - 1].x - range;
+  let i = 0;
+  pts.forEach((p, k) => { if (Math.abs(p.x - target) < Math.abs(pts[i].x - target)) i = k; });
+  if (pts.length - i < 2) i = Math.max(0, pts.length - 2);
+  return pts.slice(i);
+}
+
+function anGrowth(pts) {
+  if (!pts || pts.length < 2) return null;
+  const a = pts[0], b = pts[pts.length - 1];
+  const years = b.x - a.x;
+  return {
+    from: a, to: b, years,
+    abs: b.y - a.y,
+    pct: (b.y / a.y - 1) * 100,
+    cagr: years > 0 ? (Math.pow(b.y / a.y, 1 / years) - 1) * 100 : 0,
+  };
+}
+function anTrend(g) {
+  if (!g) return null;
+  if (g.cagr > 0.3)  return { label: 'En hausse', color: 'var(--green)' };
+  if (g.cagr < -0.3) return { label: 'En baisse', color: 'var(--red)' };
+  return { label: 'Stable', color: 'var(--gold)' };
+}
+function anSigned(n, d = 1) { return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+function anTrendLine(insee) {
+  const g = anGrowth(anWindow(anState.popHist[insee], 10));
+  if (!g) return '';
+  const t = anTrend(g);
+  return `<div class="an-trend">Population : <b style="color:${t.color}">${anSigned(g.pct)} %</b> en ${g.years} ans <span>(${t.label.toLowerCase()})</span></div>`;
+}
+
+function anRenderPop(loading) {
+  const sec = document.getElementById('anPopSection');
+  if (!sec) return;
+  if (!anState.selected.length) { sec.style.display = 'none'; return; }
+  sec.style.display = '';
+  if (anState.popCity !== 'all' && !anState.selected.includes(anState.popCity)) anState.popCity = anState.selected[0];
+
+  const multi = anState.selected.length > 1;
+  document.getElementById('anPopCities').innerHTML = anState.selected.map(c =>
+    `<button class="an-seg-btn${anState.popCity === c ? ' active' : ''}" data-anpopcity="${anEsc(c)}">${anEsc(anCity(c).Ville)}</button>`
+  ).join('') + (multi ? `<button class="an-seg-btn${anState.popCity === 'all' ? ' active' : ''}" data-anpopcity="all" title="Toutes les villes, base 100 au début de la période">Comparer (base 100)</button>` : '');
+  if (anState.popCity === 'all' && !multi) anState.popCity = anState.selected[0];
+
+  const stats = document.getElementById('anPopStats');
+  const note = document.getElementById('anPopNote');
+  const canvas = document.getElementById('anPopChart');
+  const range = anState.popRange;
+  note.textContent = range && range < 5
+    ? "Sur moins de 5 ans, l'écart est indicatif : l'INSEE recommande de comparer des populations légales espacées d'au moins 5 ans."
+    : "Source : INSEE, recensements (1936 à 1999) puis populations légales annuelles depuis 2006.";
+
+  const cities = anState.popCity === 'all' ? anState.selected : [anState.popCity];
+  const series = cities.map(c => ({ c, pts: anWindow(anState.popHist[c], range) })).filter(s => s.pts);
+
+  if (!series.length) {
+    if (anState.popChart) { anState.popChart.destroy(); anState.popChart = null; }
+    canvas.style.display = 'none';
+    stats.innerHTML = `<div class="an-empty">${loading ? 'Chargement de l\'historique…'
+      : anState.popUnavailable ? 'L\'historique de population n\'est pas encore disponible. Il sera chargé à la prochaine mise à jour des données.'
+      : 'Pas d\'historique de population pour cette ville.'}</div>`;
+    return;
+  }
+  canvas.style.display = '';
+
+  // Statistiques
+  if (anState.popCity === 'all') {
+    stats.innerHTML = series.map(s => {
+      const g = anGrowth(s.pts), t = anTrend(g);
+      return `<div class="an-stat"><div class="an-k">${anEsc(anCity(s.c).Ville)}</div>
+        <div class="an-v" style="color:${t.color}">${anSigned(g.pct)} %</div>
+        <div class="an-card-sub">${g.from.x} → ${g.to.x} · ${anSigned(g.cagr, 2)} %/an</div></div>`;
+    }).join('');
+  } else {
+    const g = anGrowth(series[0].pts), t = anTrend(g);
+    stats.innerHTML = `
+      <div class="an-stat"><div class="an-k">Tendance</div><div class="an-v" style="color:${t.color}">${t.label}</div>
+        <div class="an-card-sub">${g.from.x} → ${g.to.x}</div></div>
+      <div class="an-stat"><div class="an-k">Évolution</div><div class="an-v" style="color:${t.color}">${anSigned(g.pct)} %</div>
+        <div class="an-card-sub">${anSigned(g.abs, 0)} habitants</div></div>
+      <div class="an-stat"><div class="an-k">Par an en moyenne</div><div class="an-v">${anSigned(g.cagr, 2)} %</div>
+        <div class="an-card-sub">sur ${g.years} an${g.years > 1 ? 's' : ''}</div></div>
+      <div class="an-stat"><div class="an-k">Population ${g.to.x}</div><div class="an-v">${anFmt(g.to.y)}</div>
+        <div class="an-card-sub">${g.from.x} : ${anFmt(g.from.y)}</div></div>`;
+  }
+
+  if (typeof Chart === 'undefined') return;
+  const base100 = anState.popCity === 'all';
+  const datasets = series.map((s, i) => {
+    const col = base100 ? COLORS[i % COLORS.length] : '#2dd4bf';
+    return {
+      label: anCity(s.c).Ville,
+      data: base100 ? s.pts.map(p => ({ x: p.x, y: p.y / s.pts[0].y * 100 })) : s.pts,
+      borderColor: col, backgroundColor: base100 ? col : 'rgba(45,212,191,0.12)',
+      fill: !base100, cubicInterpolationMode: 'monotone', pointRadius: s.pts.length > 30 ? 0 : 3, pointHoverRadius: 5, borderWidth: 2,
+    };
+  });
+  const fmtY = v => base100 ? v.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : v.toLocaleString('fr-FR', { maximumFractionDigits: 0 });
+  const opts = {
+    responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
+    interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    plugins: {
+      legend: { display: base100, labels: { color: '#7e8a9e', boxWidth: 10 } },
+      tooltip: { callbacks: {
+        title: items => String(items[0].parsed.x),
+        label: it => `${it.dataset.label} : ${fmtY(it.parsed.y)}${base100 ? '' : ' hab.'}`,
+      } },
+    },
+    scales: {
+      x: { type: 'linear', ticks: { color: '#7e8a9e', precision: 0, callback: v => String(v) }, grid: { color: 'rgba(255,255,255,0.04)' } },
+      y: { ticks: { color: '#7e8a9e', callback: fmtY }, grid: { color: 'rgba(255,255,255,0.06)' },
+           title: { display: base100, text: `base 100 en début de période`, color: '#4e5a6e' } },
+    },
+  };
+  if (anState.popChart) anState.popChart.destroy();
+  anState.popChart = new Chart(canvas, { type: 'line', data: { datasets }, options: opts });
 }

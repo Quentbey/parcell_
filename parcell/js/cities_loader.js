@@ -65,6 +65,7 @@ let pgCache = {};   // cache des contours géographiques (geo.api.gouv.fr)
 async function loadCitiesFromSupabase() {
   if (_citiesLoaded) return VILLES;
   try {
+    // Colonnes explicites : pop_historique (lourd) est chargé à la demande par analyse.js
     // Utilise fetch() directement pour éviter les blocages du SDK avec les clés sb_publishable_*
     const SUPA_URL = supabaseClient.supabaseUrl;
     const SUPA_KEY = supabaseClient.supabaseKey;
@@ -74,7 +75,7 @@ async function loadCitiesFromSupabase() {
     const data = [];
     for (let from = 0; ; from += PAGE) {
       const resp = await fetch(
-        `${SUPA_URL}/rest/v1/cities?select=*&actif=eq.true&order=nom.asc,code_insee.asc`,
+        `${SUPA_URL}/rest/v1/cities?select=nom,code_insee,dept_code,departement,region,lat,lon,pop_2022,pop_2015,pop_2011,pop_1999,pop_1990,pop_1982,pop_1970,prix_m2_apt,prix_m2_msn,loyer_m2_apt,loyer_m2_msn,salaire_median,age_median,attractivite,tension_loc,source_prix,source_loyer,derniere_maj&actif=eq.true&order=nom.asc,code_insee.asc`,
         { headers: { 'apikey': SUPA_KEY, 'Authorization': `Bearer ${SUPA_KEY}`, 'Range-Unit': 'items', 'Range': `${from}-${from + PAGE - 1}` } }
       );
       if (!resp.ok) throw new Error(`Supabase HTTP ${resp.status}`);
