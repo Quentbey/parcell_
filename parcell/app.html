@@ -22,7 +22,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="css/site.css?v=3">
-<link rel="stylesheet" href="css/main.css?v=5">
+<link rel="stylesheet" href="css/main.css?v=6">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="mask-icon" href="/favicon.svg" color="#c9a84c">
 <meta name="theme-color" content="#c9a84c">
@@ -122,7 +122,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <div class="page-header" id="pageHeader">
       <span class="eyebrow"><span class="dot"></span> <span id="phEyebrow">Outil</span></span>
       <h1 id="phTitle">Analyse des villes</h1>
-      <p class="ph-desc" id="phDesc">Comparez prix, loyers, tension locative et attractivité de villes françaises, côte à côte.</p>
+      <p class="ph-desc" id="phDesc">Comparez prix, loyers et rendement brut de plus de 1 600 villes françaises, côte à côte.</p>
     </div>
 
     <!-- Onglets chargés dynamiquement par app.js -->
@@ -172,19 +172,20 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
 <script src="js/config.js?v=3" defer></script>
-<script src="js/cities_loader.js?v=15" defer></script>
+<script src="js/cities_loader.js?v=16" defer></script>
+<script src="js/analyse.js?v=1" defer></script>
 <script src="js/auth.js?v=8" defer></script>
 <script src="js/simulator.js?v=16" defer></script>
 <script src="js/projects.js?v=13" defer></script>
 <script src="js/admin.js?v=2" defer></script>
-<script src="js/app.js?v=18" defer></script>
+<script src="js/app.js?v=19" defer></script>
 
 <!-- Cohérence : nav active + en-tête de page selon l'onglet + ancres -->
 <script>
 (function(){
   var PH = {
     simulateur:{eyebrow:'Outil',title:'Simulateur de rentabilité',desc:'Calculez en détail le rendement, la mensualité et le cashflow de votre projet locatif.'},
-    analyse:   {eyebrow:'Outil',title:'Analyse des villes',desc:'Comparez prix, loyers, tension locative et attractivité de villes françaises, côte à côte.'},
+    analyse:   {eyebrow:'Outil',title:'Analyse des villes',desc:'Comparez prix, loyers et rendement brut de plus de 1 600 villes françaises, côte à côte.'},
     compte:    {eyebrow:'Espace personnel',title:'Mes projets',desc:'Retrouvez vos simulations sauvegardées et gérez votre profil.'}
   };
   window.updateActiveNav = function(tab){
