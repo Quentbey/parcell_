@@ -423,6 +423,12 @@ footer{margin-top:60px;padding:22px;border-top:1px solid var(--border);text-alig
 #anMap{height:560px;z-index:1;}
 .an-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--text2);}
 .an-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;}
+.an-legend-scale{margin:12px 8px 4px;max-width:420px;}
+.an-legend-bar{height:10px;border-radius:5px;}
+.an-legend-ticks{position:relative;height:16px;margin-top:4px;font-size:11px;color:var(--text2);}
+.an-legend-ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap;}
+.an-legend-ticks span:first-child{transform:none;}
+.an-legend-ticks span:last-child{transform:translateX(-100%);}
 .an-sources{margin-top:8px;}
 /* Évolution de la population */
 .an-pop{padding:18px 20px;}
