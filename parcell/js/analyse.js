@@ -538,7 +538,12 @@ function anRenderMap() {
         l.on('click', () => anState.map.fitBounds(l.getBounds(), { padding: [20, 20], maxZoom: 10 }));
       },
     }).addTo(deptLayer);
-    L.geoJSON(anGeo.dept, { interactive: false, style: { color: '#94a3b8', weight: 1, opacity: 0.35, fill: false } }).addTo(deptLines);
+    // En vue communes : départements en fond léger, pour garder la tendance là où on n'a pas de ville
+    L.geoJSON(anGeo.dept, {
+      interactive: false, filter: f => anDeptInScope(f.properties.c),
+      style: f => { const d = stats[f.properties.c];
+        return { color: '#94a3b8', weight: 1, opacity: 0.35, fillColor: d ? anRdtColor(d.rdt) : '#4e5a6e', fillOpacity: d ? 0.12 : 0 }; },
+    }).addTo(deptLines);
   }
 
   const drawn = new Set();
