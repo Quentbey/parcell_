@@ -459,7 +459,7 @@ function anRenderMap() {
   const box = document.getElementById('anMap');
   if (!box || typeof L === 'undefined') return;
   if (!anState.map) {
-    anState.map = L.map(box, { preferCanvas: true, scrollWheelZoom: false }).setView([46.6, 2.4], 5);
+    anState.map = L.map(box, { preferCanvas: true, scrollWheelZoom: true }).setView([46.6, 2.4], 5);
     L.tileLayer(cartoTiles('dark_all'), {
       attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 18,
     }).addTo(anState.map);
