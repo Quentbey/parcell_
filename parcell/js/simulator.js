@@ -99,7 +99,7 @@ function initMap(){
   leafletMap=L.map('leafletMap',{center:[46.2,4.5],zoom:6});
   // Tuiles sombres (design cohérent) avec labels en français via CartoDB Dark Matter
   // CartoDB utilise les données OSM et affiche les noms en langue locale (FR en France)
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
+  L.tileLayer(cartoTiles('dark_all'),{
     attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · © <a href="https://carto.com/">CARTO</a>',
     subdomains:'abcd',
     maxZoom:20

@@ -460,7 +460,7 @@ function anRenderMap() {
   if (!box || typeof L === 'undefined') return;
   if (!anState.map) {
     anState.map = L.map(box, { preferCanvas: true, scrollWheelZoom: false }).setView([46.6, 2.4], 5);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    L.tileLayer(cartoTiles('dark_all'), {
       attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 18,
     }).addTo(anState.map);
     // Leaflet bloque la propagation des clics hors des popups : on branche la délégation sur chacune
