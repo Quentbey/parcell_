@@ -50,13 +50,21 @@ function anRdt(v) {
 function anFmt(n, d = 0) {
   return n == null || !isFinite(n) || n === 0 ? '—' : n.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
-// Couleur selon le rendement brut
+// Couleur selon le rendement brut : dégradé continu rouge → orange → jaune → vert
+const AN_RDT_STOPS = [[3, [239, 68, 68]], [4, [249, 115, 22]], [5, [234, 179, 8]], [6, [132, 204, 22]], [7.5, [34, 197, 94]]];
 function anRdtColor(r) {
-  if (r == null) return '#4e5a6e';
-  if (r >= 7)   return '#34d399';
-  if (r >= 5.5) return '#2dd4bf';
-  if (r >= 4)   return '#c9a84c';
-  return '#f87171';
+  if (r == null || !isFinite(r)) return '#4e5a6e';
+  const S = AN_RDT_STOPS;
+  let c = S[S.length - 1][1];
+  if (r <= S[0][0]) c = S[0][1];
+  else for (let i = 1; i < S.length; i++) {
+    if (r <= S[i][0]) {
+      const t = (r - S[i - 1][0]) / (S[i][0] - S[i - 1][0]);
+      c = S[i - 1][1].map((v, k) => Math.round(v + (S[i][1][k] - v) * t));
+      break;
+    }
+  }
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 }
 function anTypeLabel() { return anState.type === 'Apt' ? 'appartement' : 'maison'; }
 function anInScope(v) {
@@ -156,12 +164,11 @@ function renderAnalyseTab() {
     <div class="section">
       <div class="section-title">Carte des rendements</div>
       <div class="map-card"><div id="anMap"></div></div>
-      <div class="an-legend">
-        <span><i style="background:#f87171"></i>moins de 4 %</span>
-        <span><i style="background:#c9a84c"></i>4 à 5,5 %</span>
-        <span><i style="background:#2dd4bf"></i>5,5 à 7 %</span>
-        <span><i style="background:#34d399"></i>7 % et plus</span>
+      <div class="an-legend-scale">
+        <div class="an-legend-bar" style="background:linear-gradient(90deg,${AN_RDT_STOPS.map(([r, c]) => `rgb(${c}) ${((r - 3) / 4.5 * 100).toFixed(0)}%`).join(',')})"></div>
+        <div class="an-legend-ticks">${AN_RDT_STOPS.map(([r], i) => `<span style="left:${((r - 3) / 4.5 * 100).toFixed(0)}%">${i === 0 ? '≤ ' : i === AN_RDT_STOPS.length - 1 ? '≥ ' : ''}${String(r).replace('.', ',')} %</span>`).join('')}</div>
       </div>
+      <p class="an-note">Vue large : rendement brut par arrondissement (moyenne des villes suivies, pondérée par la population ; zones plus pâles = estimées à partir des villes voisines). Zoomez ou cliquez pour voir chaque commune.</p>
     </div>
   </div>
 
@@ -455,12 +462,71 @@ function anPopup(v) {
     </div>`;
 }
 
+// Carte en zones : arrondissements (vue large, ~320 zones), puis contours des communes suivies au zoom.
+// Contours : france-geojson (IGN Admin Express simplifié). Chaque arrondissement porte la liste (m)
+// des communes suivies qu'il contient, et son centre (x, y) pour l'estimation des zones sans ville.
+const AN_COMMUNE_ZOOM = 8;   // à partir de ce zoom, on passe des zones aux communes
+const AN_GEO_V = 2;          // cache-bust des fichiers de contours
+let anGeo = null;            // { zones, dept, communes } une fois chargés
+let anGeoLoading = null;
+function anLoadGeo() {
+  if (!anGeoLoading) {
+    const get = f => fetch(`data/${f}.geojson?v=${AN_GEO_V}`).then(r => r.ok ? r.json() : null).catch(() => null);
+    anGeoLoading = Promise.all([get('arrondissements'), get('departements'), get('communes-rdt')])
+      .then(([zones, dept, communes]) => { anGeo = { zones, dept, communes }; anRenderMap(); });
+  }
+  return anGeoLoading;
+}
+
+// Rendement d'une zone : moyenne des villes suivies qu'elle contient, pondérée par la population.
+// Sans ville suivie : estimation à partir des 5 villes les plus proches (pondérées par population / distance²).
+function anZoneStats(zones) {
+  const pts = VILLES.filter(v => anRdt(v) != null && v['2022'] > 0 && v.lat && v.lon);
+  const byInsee = Object.fromEntries(pts.map(v => [v.insee, v]));
+  const out = {};
+  zones.features.forEach(f => {
+    const p = f.properties;
+    const mem = p.m.map(c => byInsee[c]).filter(Boolean);
+    if (mem.length) {
+      let s = 0, w = 0, best = mem[0];
+      mem.forEach(v => { s += anRdt(v) * v['2022']; w += v['2022']; if (anRdt(v) > anRdt(best)) best = v; });
+      out[p.c] = { rdt: s / w, n: mem.length, best, estimated: false };
+      return;
+    }
+    const kx = Math.cos(p.y * Math.PI / 180);
+    const near = pts.map(v => ({ v, d: Math.hypot((v.lon - p.x) * kx, v.lat - p.y) * 111 }))
+      .sort((a, b) => a.d - b.d).slice(0, 5);
+    if (!near.length || near[0].d > 80) return;
+    let s = 0, w = 0;
+    near.forEach(({ v, d }) => { const k = v['2022'] / Math.max(d, 5) ** 2; s += anRdt(v) * k; w += k; });
+    out[p.c] = { rdt: s / w, n: 0, best: near[0].v, estimated: true };
+  });
+  return out;
+}
+function anZoneDept(code) { return code.startsWith('97') ? code.slice(0, 3) : code.slice(0, 2); }
+function anZoneInScope(code) {
+  const d = anZoneDept(code);
+  if (anState.dept) return d === anState.dept;
+  if (anState.region) return VILLES.some(v => v.Dept === d && v.Région === anState.region);
+  return true;
+}
+function anZonePopup(p, z) {
+  const dep = VILLES.find(v => v.Dept === anZoneDept(p.c));
+  return `<div class="pop-title">${anEsc(p.n)}</div>
+    <div class="pop-subtitle">Arrondissement · ${anEsc(dep ? dep.Département : '')} (${anEsc(anZoneDept(p.c))})</div>
+    ${z ? `<div class="pop-row"><span>Rdt brut ${z.estimated ? 'estimé' : 'moyen'}</span><span style="color:${anRdtColor(z.rdt)}">${anFmt(z.rdt, 1)} %</span></div>
+    ${z.estimated ? `<div class="an-note">Aucune ville suivie ici : estimé à partir des villes voisines (${anEsc(z.best.Ville)}…).</div>`
+      : `<div class="pop-row"><span>${z.n} ville${z.n > 1 ? 's' : ''} · meilleure : ${anEsc(z.best.Ville)}</span><span style="color:${anRdtColor(anRdt(z.best))}">${anFmt(anRdt(z.best), 1)} %</span></div>`}`
+      : '<div class="pop-subtitle">Pas de données</div>'}
+    <div class="an-note" style="margin-top:6px">Zoomez pour voir les communes.</div>`;
+}
+
 function anRenderMap() {
   const box = document.getElementById('anMap');
   if (!box || typeof L === 'undefined') return;
   if (!anState.map) {
-    anState.map = L.map(box, { preferCanvas: true, scrollWheelZoom: false }).setView([46.6, 2.4], 5);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    anState.map = L.map(box, { preferCanvas: true, scrollWheelZoom: true }).setView([46.6, 2.4], 5);
+    L.tileLayer(cartoTiles('dark_all'), {
       attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 18,
     }).addTo(anState.map);
     // Leaflet bloque la propagation des clics hors des popups : on branche la délégation sur chacune
@@ -471,25 +537,94 @@ function anRenderMap() {
         el.addEventListener('click', ev => { anOnAction(ev); if (ev.target.closest('button')) anState.map.closePopup(); });
       }
     });
+    anState.map.on('zoomend', anApplyZoomLevel);
+    anLoadGeo();
   }
   if (anState.mapLayer) anState.mapLayer.remove();
-  anState.markers = {};
-  const pts = VILLES.filter(v => anInScope(v) && v.lat && v.lon && anRdt(v) != null)
-    .sort((a, b) => a['2022'] - b['2022']); // grandes villes dessinées au-dessus
-  anState.mapLayer = L.layerGroup(pts.map(v => {
+  anState.markers = {};   // insee -> couche (polygone ou rond)
+  const pts = VILLES.filter(v => anInScope(v) && v.lat && v.lon && anRdt(v) != null);
+  const byInsee = Object.fromEntries(pts.map(v => [v.insee, v]));
+  const zoneLayer = L.layerGroup(), zoneLight = L.layerGroup(), deptLines = L.layerGroup(), communeLayer = L.layerGroup();
+
+  if (anGeo && anGeo.zones) {
+    const stats = anZoneStats(anGeo.zones);
+    const fill = c => stats[c] ? anRdtColor(stats[c].rdt) : '#4e5a6e';
+    L.geoJSON(anGeo.zones, {
+      filter: f => anZoneInScope(f.properties.c),
+      style: f => ({ color: '#0b0f17', weight: 0.6, opacity: 0.8, fillColor: fill(f.properties.c),
+                     fillOpacity: stats[f.properties.c] ? (stats[f.properties.c].estimated ? 0.45 : 0.7) : 0.1 }),
+      onEachFeature: (f, l) => {
+        const z = stats[f.properties.c];
+        l.bindTooltip(`${anEsc(f.properties.n)} · ${z ? (z.estimated ? '≈ ' : '') + anFmt(z.rdt, 1) + ' %' : '—'}`, { sticky: true });
+        l.bindPopup(() => anZonePopup(f.properties, z));
+        l.on('click', () => anState.map.fitBounds(l.getBounds(), { padding: [20, 20], maxZoom: 10 }));
+      },
+    }).addTo(zoneLayer);
+    // En vue communes : zones en fond léger, pour garder la tendance là où on n'a pas de ville
+    L.geoJSON(anGeo.zones, {
+      interactive: false, filter: f => anZoneInScope(f.properties.c),
+      style: f => ({ stroke: false, fillColor: fill(f.properties.c), fillOpacity: stats[f.properties.c] ? 0.15 : 0 }),
+    }).addTo(zoneLight);
+  }
+  if (anGeo && anGeo.dept) {
+    L.geoJSON(anGeo.dept, { interactive: false, style: { color: '#cbd5e1', weight: 1.2, opacity: 0.45, fill: false } }).addTo(deptLines);
+  }
+
+  const drawn = new Set();
+  if (anGeo && anGeo.communes) {
+    L.geoJSON(anGeo.communes, {
+      filter: f => byInsee[f.properties.c],
+      style: f => {
+        const col = anRdtColor(anRdt(byInsee[f.properties.c]));
+        return { color: col, weight: 1, opacity: 0.9, fillColor: col, fillOpacity: 0.6 };
+      },
+      onEachFeature: (f, l) => {
+        const v = byInsee[f.properties.c];
+        drawn.add(v.insee);
+        anState.markers[v.insee] = l;
+        l.bindTooltip(`${anEsc(v.Ville)} · ${anFmt(anRdt(v), 1)} %`, { sticky: true });
+        l.bindPopup(() => anPopup(v));
+      },
+    }).addTo(communeLayer);
+  }
+  // Villes sans contour (ou contours pas encore chargés) : ronds
+  pts.filter(v => !drawn.has(v.insee)).sort((a, b) => a['2022'] - b['2022']).forEach(v => {
+    const col = anRdtColor(anRdt(v));
     const m = L.circleMarker([v.lat, v.lon], {
       radius: Math.max(3, Math.min(14, Math.sqrt(v['2022']) / 45)),
-      color: anRdtColor(anRdt(v)), fillColor: anRdtColor(anRdt(v)), fillOpacity: 0.65, weight: 1,
+      color: col, fillColor: col, fillOpacity: 0.65, weight: 1,
     }).bindPopup(() => anPopup(v));
     anState.markers[v.insee] = m;
-    return m;
-  })).addTo(anState.map);
+    m.addTo(communeLayer);
+  });
+
+  // Les sous-couches sont ajoutées/retirées selon le zoom par anApplyZoomLevel
+  if (anState.mapSel) anState.mapSel.remove();
+  anState.mapSel = L.layerGroup();
+  const all = [zoneLayer, zoneLight, deptLines, communeLayer, anState.mapSel];
+  anState.mapLayer = { remove() { all.forEach(l => l.remove()); } };
+  Object.assign(anState, { mapZones: zoneLayer, mapZonesLight: zoneLight, mapDeptLines: deptLines, mapCommunes: communeLayer });
   if (pts.length && (anState.region || anState.dept)) {
     anState.map.fitBounds(L.latLngBounds(pts.map(v => [v.lat, v.lon])), { padding: [20, 20], maxZoom: 11 });
   } else if (!anState.region && !anState.dept) {
     anState.map.setView([46.6, 2.4], 5);
   }
   anRenderMapSelection();
+  anApplyZoomLevel();
+}
+
+// Zones colorées en vue large ; communes sur fond de zones léger en vue rapprochée
+function anApplyZoomLevel() {
+  const m = anState.map;
+  if (!m || !anState.mapZones) return;
+  const near = !anGeo || m.getZoom() >= AN_COMMUNE_ZOOM;
+  const show = (layer, on) => { if (on && !m.hasLayer(layer)) layer.addTo(m); if (!on && m.hasLayer(layer)) m.removeLayer(layer); };
+  // Ordre d'empilement : fond, contours de départements, puis éléments cliquables
+  show(anState.mapZones, !near);
+  show(anState.mapZonesLight, near);
+  show(anState.mapCommunes, near);
+  show(anState.mapSel, !near);
+  show(anState.mapDeptLines, true);
 }
 
 function anRenderMapSelection() {
@@ -497,8 +632,16 @@ function anRenderMapSelection() {
   Object.entries(anState.markers).forEach(([insee, m]) => {
     const on = anState.selected.includes(insee);
     m.setStyle({ color: on ? '#ffffff' : m.options.fillColor, weight: on ? 3 : 1 });
-    if (on) m.bringToFront();
+    if (on && m._map) m.bringToFront();
   });
+  // En vue départements, les villes comparées restent visibles sous forme de pastilles
+  if (anState.mapSel) {
+    anState.mapSel.clearLayers();
+    anState.selected.map(anCity).filter(v => v && v.lat && v.lon).forEach(v => {
+      L.circleMarker([v.lat, v.lon], { radius: 6, color: '#ffffff', weight: 2.5, fillColor: anRdtColor(anRdt(v)), fillOpacity: 1 })
+        .bindTooltip(`${anEsc(v.Ville)} · ${anFmt(anRdt(v), 1)} %`).bindPopup(() => anPopup(v)).addTo(anState.mapSel);
+    });
+  }
 }
 
 // Leaflet a besoin de connaître sa taille une fois l'onglet visible
